@@ -26,7 +26,7 @@ import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
 from streamlit_image_coordinates import streamlit_image_coordinates
 
-from moteur import SEUIL, VMAX_GRADCAM, analyser, cam_vers_rgb, charger_modele, superposition
+from moteur import SEUIL, VMAX_GRADCAM, analyser, cam_ponderee_vers_rgb, charger_modele, superposition
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 DOSSIER_DEMO = os.path.join(ICI, "donnees_demo")
@@ -170,8 +170,10 @@ def mode_champ():
                    "(carte surlignée ci-dessous).")
     st.caption("Triees du score le plus fort au plus faible. Le modele propose, "
                "vous decidez. Un score n'est pas un diagnostic : validez chaque "
-               "cellule a l'oeil, le Grad-CAM montre ou le modele regarde "
-               "(echelle absolue commune 0 a %.2f)." % VMAX_GRADCAM)
+               "cellule a l'oeil. Le Grad-CAM montre ou le modele regarde, avec "
+               "une intensite ponderee par la probabilite de la cellule : le "
+               "pic de couleur vaut le score du modele (99 % -> rouge sur le "
+               "parasite ; ~0 % -> bleu fonce, aucun signal).")
     decisions = st.session_state["decisions"]
     for rang, c in enumerate(a_revoir, start=1):
         cle = f"{cid}:{rang}"
@@ -203,11 +205,12 @@ def mode_champ():
                 with st.expander("Grad-CAM (ou le modele regarde)"):
                     res = analyser(modele(), Image.open(chemin_crop))
                     g1, g2 = st.columns(2)
-                    g1.image(cam_vers_rgb(res["cam"]),
-                             caption=f"Grad-CAM brut, echelle absolue (max {res['cam_max']:.3f})",
+                    g1.image(cam_ponderee_vers_rgb(res["cam"], res["proba"]),
+                             caption=f"Grad-CAM pondere par la probabilite — pic {res['proba']:.0%} "
+                                     f"(max brut de la carte : {res['cam_max']:.3f})",
                              width="stretch")
-                    g2.image(superposition(res["image224"], res["cam"]),
-                             caption="Superposition (facon entrainement)",
+                    g2.image(superposition(res["image224"], res["cam"], res["proba"]),
+                             caption="Superposition (facon entrainement, ponderee)",
                              width="stretch")
                     if res["chaleur_dans_cellule"] is not None:
                         st.caption(f"Chaleur dans la cellule : "
@@ -266,12 +269,12 @@ def afficher_cellule(nom, image_pil):
     st.subheader(nom)
     c1, c2, c3 = st.columns(3)
     c1.image(res["image224"], caption="Cellule (224x224)", width="stretch")
-    c2.image(cam_vers_rgb(res["cam"]),
-             caption=f"Grad-CAM brut — echelle absolue 0 a {VMAX_GRADCAM:.2f} "
-                     f"(max de cette carte : {res['cam_max']:.3f})",
+    c2.image(cam_ponderee_vers_rgb(res["cam"], res["proba"]),
+             caption=f"Grad-CAM pondere par la probabilite — pic {res['proba']:.0%} "
+                     f"(max brut de la carte : {res['cam_max']:.3f})",
              width="stretch")
-    c3.image(superposition(res["image224"], res["cam"]),
-             caption="Superposition (facon entrainement)", width="stretch")
+    c3.image(superposition(res["image224"], res["cam"], res["proba"]),
+             caption="Superposition (facon entrainement, ponderee)", width="stretch")
     if 0.40 <= proba <= 0.60:
         st.warning(f"**Cas hesitant** — probabilite parasitée : {proba:.1%} "
                    "(zone 40-60 %). Revue experte requise.")

@@ -87,27 +87,48 @@ def analyser(modele, image_pil):
             "cam_max": float(cam.max()), "chaleur_dans_cellule": chaleur}
 
 
-def cam_vers_rgb(cam):
-    """Convertit une CAM brute en image RGB, echelle absolue [0, VMAX_GRADCAM].
-
-    GRADIENT facon entrainement (precise par l'utilisateur le 2026-12-16) :
-    la couleur EVOLUE avec l'intensite du signal — bleu fonce (signal
-    faible) -> bleu -> cyan -> vert -> jaune -> orange -> ROUGE (signal
-    le plus fort = le parasite). Le rouge est le sommet du gradient,
-    atteint seulement la ou le modele est le plus certain.
-    """
-    x = np.clip(cam / VMAX_GRADCAM, 0.0, 1.0)
+def _jet(x):
+    """Gradient jet : bleu fonce -> bleu -> cyan -> vert -> jaune ->
+    orange -> rouge, pour x dans [0, 1]."""
     r = np.clip(1.5 - np.abs(4 * x - 3), 0, 1)
     g = np.clip(1.5 - np.abs(4 * x - 2), 0, 1)
     b = np.clip(1.5 - np.abs(4 * x - 1), 0, 1)
     return (np.stack([r, g, b], axis=2) * 255).astype(np.uint8)
 
 
-def superposition(image224, cam):
-    """Superposition facon entrainement : le gradient de chaleur est fondu
-    SUR la cellule (melange uniforme, comme les planches d'entrainement),
-    en echelle absolue. La cellule reste visible partout ; le gradient
-    evolue vers le rouge exactement la ou le signal est le plus fort."""
-    chaud = cam_vers_rgb(cam).astype(np.float32)
+def cam_vers_rgb(cam):
+    """CAM brute en RGB, echelle ABSOLUE [0, VMAX_GRADCAM] — presentation
+    des RAPPORTS scientifiques (comparaison de la force brute des cartes
+    entre images). Gradient jet : la couleur evolue avec l'intensite,
+    du bleu fonce (aucun signal) au rouge (signal maximal)."""
+    return _jet(np.clip(cam / VMAX_GRADCAM, 0.0, 1.0))
+
+
+def carte_ponderee(cam, proba):
+    """Carte d'AFFICHAGE de l'application (regle decidee par l'utilisateur
+    le 2026-12-16) : forme relative de la carte (cam / cam.max) multipliee
+    par la probabilite BRUTE du modele. Le pic affiche vaut donc la
+    probabilite : une cellule a 99 % deploie le gradient jusqu'au rouge
+    sur le parasite ; un cas hesitant a 49 % s'arrete au vert-jaune ; un
+    vrai negatif (proba ~ 0) reste bleu fonce — la normalisation seule ne
+    peut plus faire rougir un negatif, la probabilite verrouille.
+    Retourne un tableau dans [0, 1]."""
+    m = float(cam.max()) if cam.size else 0.0
+    if m <= 0:
+        return np.zeros_like(cam, dtype=np.float32)
+    return (cam / m * float(proba)).astype(np.float32)
+
+
+def cam_ponderee_vers_rgb(cam, proba):
+    """Carte ponderee en RGB (gradient jet, pic = probabilite)."""
+    return _jet(np.clip(carte_ponderee(cam, proba), 0.0, 1.0))
+
+
+def superposition(image224, cam, proba):
+    """Superposition facon entrainement, version ponderee : le gradient
+    (pic = probabilite) est fondu SUR la cellule, melange uniforme comme
+    les planches d'entrainement. La cellule reste visible partout ; le
+    rouge n'apparait que la ou le modele regarde ET est certain."""
+    chaud = cam_ponderee_vers_rgb(cam, proba).astype(np.float32)
     base = image224.astype(np.float32)
     return (0.55 * base + 0.45 * chaud).astype(np.uint8)
