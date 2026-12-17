@@ -101,3 +101,16 @@ def cam_vers_rgb(cam):
     g = np.clip(3 * x - 1, 0, 1)
     b = np.clip(3 * x - 2, 0, 1)
     return (np.stack([r, g, b], axis=2) * 255).astype(np.uint8)
+
+
+def superposition(image224, cam):
+    """Superposition facon entrainement : la chaleur est fondue SUR la
+    cellule, avec un poids proportionnel au signal (echelle absolue).
+    La ou le modele ne regarde pas, la cellule garde ses couleurs
+    naturelles ; la ou il regarde, le rouge/jaune eclot exactement sur
+    la zone visee. Pas de voile uniforme, pas de bleu."""
+    x = np.clip(cam / VMAX_GRADCAM, 0.0, 1.0)
+    alpha = (0.85 * x)[..., None]
+    chaud = cam_vers_rgb(cam).astype(np.float32)
+    base = image224.astype(np.float32)
+    return (base * (1 - alpha) + chaud * alpha).astype(np.uint8)

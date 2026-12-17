@@ -26,7 +26,7 @@ import streamlit as st
 from PIL import Image, ImageDraw, ImageFont
 from streamlit_image_coordinates import streamlit_image_coordinates
 
-from moteur import SEUIL, VMAX_GRADCAM, analyser, cam_vers_rgb, charger_modele
+from moteur import SEUIL, VMAX_GRADCAM, analyser, cam_vers_rgb, charger_modele, superposition
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 DOSSIER_DEMO = os.path.join(ICI, "donnees_demo")
@@ -206,9 +206,8 @@ def mode_champ():
                     g1.image(cam_vers_rgb(res["cam"]),
                              caption=f"Grad-CAM brut, echelle absolue (max {res['cam_max']:.3f})",
                              width="stretch")
-                    sup = (0.55 * res["image224"].astype(np.float32)
-                           + 0.45 * cam_vers_rgb(res["cam"]).astype(np.float32))
-                    g2.image(sup.astype(np.uint8), caption="Superposition",
+                    g2.image(superposition(res["image224"], res["cam"]),
+                             caption="Superposition (facon entrainement)",
                              width="stretch")
                     if res["chaleur_dans_cellule"] is not None:
                         st.caption(f"Chaleur dans la cellule : "
@@ -271,9 +270,8 @@ def afficher_cellule(nom, image_pil):
              caption=f"Grad-CAM brut — echelle absolue 0 a {VMAX_GRADCAM:.2f} "
                      f"(max de cette carte : {res['cam_max']:.3f})",
              width="stretch")
-    sup = (0.55 * res["image224"].astype(np.float32)
-           + 0.45 * cam_vers_rgb(res["cam"]).astype(np.float32))
-    c3.image(sup.astype(np.uint8), caption="Superposition", width="stretch")
+    c3.image(superposition(res["image224"], res["cam"]),
+             caption="Superposition (facon entrainement)", width="stretch")
     if 0.40 <= proba <= 0.60:
         st.warning(f"**Cas hesitant** — probabilite parasitée : {proba:.1%} "
                    "(zone 40-60 %). Revue experte requise.")
