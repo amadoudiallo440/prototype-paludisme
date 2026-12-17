@@ -90,27 +90,24 @@ def analyser(modele, image_pil):
 def cam_vers_rgb(cam):
     """Convertit une CAM brute en image RGB, echelle absolue [0, VMAX_GRADCAM].
 
-    Palette « hot » : noir (aucun signal) -> rouge sombre -> rouge vif
-    (signal parasite) -> orange -> jaune -> blanc (signal maximal).
-    JAMAIS de bleu : regle posee par l'utilisateur le 2026-12-16 — le
-    rouge signifie le parasite ; l'ancienne palette jet peignait le fond
-    sans signal en bleu, ce qui se lisait comme une detection.
+    GRADIENT facon entrainement (precise par l'utilisateur le 2026-12-16) :
+    la couleur EVOLUE avec l'intensite du signal — bleu fonce (signal
+    faible) -> bleu -> cyan -> vert -> jaune -> orange -> ROUGE (signal
+    le plus fort = le parasite). Le rouge est le sommet du gradient,
+    atteint seulement la ou le modele est le plus certain.
     """
     x = np.clip(cam / VMAX_GRADCAM, 0.0, 1.0)
-    r = np.clip(3 * x, 0, 1)
-    g = np.clip(3 * x - 1, 0, 1)
-    b = np.clip(3 * x - 2, 0, 1)
+    r = np.clip(1.5 - np.abs(4 * x - 3), 0, 1)
+    g = np.clip(1.5 - np.abs(4 * x - 2), 0, 1)
+    b = np.clip(1.5 - np.abs(4 * x - 1), 0, 1)
     return (np.stack([r, g, b], axis=2) * 255).astype(np.uint8)
 
 
 def superposition(image224, cam):
-    """Superposition facon entrainement : la chaleur est fondue SUR la
-    cellule, avec un poids proportionnel au signal (echelle absolue).
-    La ou le modele ne regarde pas, la cellule garde ses couleurs
-    naturelles ; la ou il regarde, le rouge/jaune eclot exactement sur
-    la zone visee. Pas de voile uniforme, pas de bleu."""
-    x = np.clip(cam / VMAX_GRADCAM, 0.0, 1.0)
-    alpha = (0.85 * x)[..., None]
+    """Superposition facon entrainement : le gradient de chaleur est fondu
+    SUR la cellule (melange uniforme, comme les planches d'entrainement),
+    en echelle absolue. La cellule reste visible partout ; le gradient
+    evolue vers le rouge exactement la ou le signal est le plus fort."""
     chaud = cam_vers_rgb(cam).astype(np.float32)
     base = image224.astype(np.float32)
-    return (base * (1 - alpha) + chaud * alpha).astype(np.uint8)
+    return (0.55 * base + 0.45 * chaud).astype(np.uint8)
