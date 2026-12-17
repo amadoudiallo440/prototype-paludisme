@@ -88,9 +88,16 @@ def analyser(modele, image_pil):
 
 
 def cam_vers_rgb(cam):
-    """Convertit une CAM brute en image RGB, echelle absolue [0, VMAX_GRADCAM]."""
+    """Convertit une CAM brute en image RGB, echelle absolue [0, VMAX_GRADCAM].
+
+    Palette « hot » : noir (aucun signal) -> rouge sombre -> rouge vif
+    (signal parasite) -> orange -> jaune -> blanc (signal maximal).
+    JAMAIS de bleu : regle posee par l'utilisateur le 2026-12-16 — le
+    rouge signifie le parasite ; l'ancienne palette jet peignait le fond
+    sans signal en bleu, ce qui se lisait comme une detection.
+    """
     x = np.clip(cam / VMAX_GRADCAM, 0.0, 1.0)
-    r = np.clip(1.5 - np.abs(4 * x - 3), 0, 1)
-    g = np.clip(1.5 - np.abs(4 * x - 2), 0, 1)
-    b = np.clip(1.5 - np.abs(4 * x - 1), 0, 1)
+    r = np.clip(3 * x, 0, 1)
+    g = np.clip(3 * x - 1, 0, 1)
+    b = np.clip(3 * x - 2, 0, 1)
     return (np.stack([r, g, b], axis=2) * 255).astype(np.uint8)
