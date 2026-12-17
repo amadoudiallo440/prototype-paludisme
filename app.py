@@ -23,7 +23,8 @@ import os
 
 import numpy as np
 import streamlit as st
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
+from streamlit_image_coordinates import streamlit_image_coordinates
 
 from moteur import SEUIL, VMAX_GRADCAM, analyser, cam_vers_rgb, charger_modele
 
@@ -55,18 +56,45 @@ def charger_champs():
     return champs
 
 
-def champ_avec_marqueurs(meta):
-    """Image du champ + cercles sur les cellules a revoir (rouge >= seuil,
-    orange = zone d'hesitation elargie pour la revue)."""
+LARGEUR_AFFICHAGE = 1000  # px : largeur d'affichage du champ (clic mappable)
+
+
+def suspectes_triees(meta):
+    """La liste exacte de la galerie : cellules scorees >= seuil de revue,
+    avec crop, triees du score le plus fort au plus faible. Le rang (1..n)
+    est le MEME sur le champ (pastilles numerotees) et dans la galerie."""
+    scorees = [c for c in meta["cellules"] if c.get("proba") is not None]
+    return sorted((c for c in scorees if c["proba"] >= SEUIL_REVUE and c.get("crop")),
+                  key=lambda x: -x["proba"])
+
+
+def champ_avec_marqueurs(meta, suspectes, rang_selectionne=None):
+    """Image du champ + cercles numerotes sur les cellules a revoir
+    (rouge >= seuil, orange = zone de revue). Le numero de la pastille est
+    le rang dans la galerie. La cellule selectionnee est surlignee en
+    jaune, cercle epais."""
     img = Image.open(os.path.join(DOSSIER_DEMO, meta["id"], "champ.jpg")).convert("RGB")
     d = ImageDraw.Draw(img)
-    for c in meta["cellules"]:
-        if c.get("proba") is None or c["proba"] < SEUIL_REVUE:
-            continue
-        couleur = "#ff2222" if c["proba"] >= SEUIL else "#ff9900"
+    police = ImageFont.load_default(size=34)
+    for rang, c in enumerate(suspectes, start=1):
+        selectionnee = (rang == rang_selectionne)
+        couleur = "#ffd400" if selectionnee else ("#ff2222" if c["proba"] >= SEUIL else "#ff9900")
         r = max(c["r"], 9)
         d.ellipse([c["x"] - r, c["y"] - r, c["x"] + r, c["y"] + r],
-                  outline=couleur, width=3)
+                  outline=couleur, width=7 if selectionnee else 3)
+        # Pastille numerotee en haut a gauche du cercle (ramenee dans
+        # l'image pour les cellules au bord, sinon elle est rognee)
+        texte = str(rang)
+        boite = d.textbbox((0, 0), texte, font=police)
+        tw, th = boite[2] - boite[0], boite[3] - boite[1]
+        rayon_pastille = max(tw, th) // 2 + 7
+        bx = min(max(c["x"] - r, rayon_pastille + 2), img.width - rayon_pastille - 2)
+        by = min(max(c["y"] - r, rayon_pastille + 2), img.height - rayon_pastille - 2)
+        d.ellipse([bx - rayon_pastille, by - rayon_pastille,
+                   bx + rayon_pastille, by + rayon_pastille],
+                  fill=couleur, outline="white", width=2)
+        d.text((bx - tw / 2 - boite[0], by - th / 2 - boite[1]), texte,
+               font=police, fill="black" if selectionnee else "white")
     return img
 
 
@@ -90,29 +118,71 @@ def mode_champ():
 
     c1, c2, c3, c4 = st.columns(4)
     scorees = [c for c in meta["cellules"] if c.get("proba") is not None]
-    a_revoir = [c for c in scorees if c["proba"] >= SEUIL_REVUE and c.get("crop")]
+    a_revoir = suspectes_triees(meta)
     c1.metric("Cellules detectees (vue)", len(meta["cellules"]))
     c2.metric("Cellules analysees", len(scorees))
     c3.metric("Suspectes a revoir", len(a_revoir))
     c4.metric("Alerte forte (>= 0,5)", sum(1 for c in scorees if c["proba"] >= SEUIL))
 
-    st.image(champ_avec_marqueurs(meta),
-             caption="Champ complet — cercles rouges : alerte forte ; orange : a revoir",
-             width="stretch")
+    # --- Champ cliquable : chaque pastille numerotee renvoie a la carte
+    # de meme numero dans la galerie ci-dessous.
+    cle_sel = f"sel_{cid}"
+    rang_sel = st.session_state.get(cle_sel)
+    img_champ = champ_avec_marqueurs(meta, a_revoir, rang_sel)
+    facteur = img_champ.width / LARGEUR_AFFICHAGE
+    img_affichee = img_champ.resize(
+        (LARGEUR_AFFICHAGE, round(img_champ.height / facteur)))
+    st.caption("Champ complet — cercles rouges : alerte forte ; orange : a revoir. "
+               "**Cliquez sur une cellule encerclée** : sa pastille porte le numero "
+               "de sa fiche dans la galerie ci-dessous.")
+    clic = streamlit_image_coordinates(img_affichee, key=f"coords_{cid}")
+    if clic:
+        signature = (clic["x"], clic["y"])
+        if st.session_state.get(f"dernier_clic_{cid}") != signature:
+            st.session_state[f"dernier_clic_{cid}"] = signature
+            x0, y0 = clic["x"] * facteur, clic["y"] * facteur
+            meilleur, dist_min = None, None
+            for rang, c in enumerate(a_revoir, start=1):
+                dist = ((c["x"] - x0) ** 2 + (c["y"] - y0) ** 2) ** 0.5
+                if dist_min is None or dist < dist_min:
+                    meilleur, dist_min = rang, dist
+            if meilleur is not None and dist_min <= max(70, 2.2 * a_revoir[meilleur - 1]["r"]):
+                st.session_state[cle_sel] = meilleur
+                st.rerun()
+
+    rang_sel = st.session_state.get(cle_sel)
+    if rang_sel and 1 <= rang_sel <= len(a_revoir):
+        c_sel = a_revoir[rang_sel - 1]
+        etat_sel = st.session_state["decisions"].get(f"{cid}:{rang_sel}")
+        col_vignette, col_texte = st.columns([1, 5])
+        col_vignette.image(os.path.join(DOSSIER_DEMO, cid, c_sel["crop"]),
+                           width="stretch")
+        col_texte.info(
+            f"**Cellule sélectionnée sur le champ : n°{rang_sel}** — "
+            f"score du modèle : **{c_sel['proba']:.1%}**. "
+            f"Sa fiche complète (validation et Grad-CAM) est la carte "
+            f"**n°{rang_sel}** de la galerie ci-dessous."
+            + (f" Votre décision actuelle : **{etat_sel}**." if etat_sel else ""))
 
     st.header("Galerie des cellules suspectes")
+    if rang_sel:
+        st.caption(f"👉 Cellule sélectionnée sur le champ : **n°{rang_sel}** "
+                   "(carte surlignée ci-dessous).")
     st.caption("Triees du score le plus fort au plus faible. Le modele propose, "
                "vous decidez. Un score n'est pas un diagnostic : validez chaque "
                "cellule a l'oeil, le Grad-CAM montre ou le modele regarde "
                "(echelle absolue commune 0 a %.2f)." % VMAX_GRADCAM)
     decisions = st.session_state["decisions"]
-    for rang, c in enumerate(sorted(a_revoir, key=lambda x: -x["proba"]), start=1):
+    for rang, c in enumerate(a_revoir, start=1):
         cle = f"{cid}:{rang}"
         with st.container(border=True):
             col_img, col_info = st.columns([1, 2])
             chemin_crop = os.path.join(DOSSIER_DEMO, cid, c["crop"])
             col_img.image(chemin_crop, caption=f"Suspecte n°{rang}", width="stretch")
             with col_info:
+                if rang == rang_sel:
+                    st.success("👉 **Sélectionnée sur le champ** — c'est la cellule "
+                               "que vous avez cliquée ci-dessus.")
                 if c["proba"] >= SEUIL:
                     st.error(f"Score du modele : **{c['proba']:.1%}** (alerte forte)")
                 else:
